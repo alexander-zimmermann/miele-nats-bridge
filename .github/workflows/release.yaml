@@ -15,6 +15,6 @@ jobs:
     permissions:
       contents: read
       packages: write
-    uses: alexander-zimmermann/.github/.github/workflows/sidecar-python-release.yaml@da52a25261981e91db6a6befa9acab622be27d88 # v1.3.2
+    uses: alexander-zimmermann/.github/.github/workflows/sidecar-python-release.yaml@e91601e7c53723679c69d41a9ab2fc841b4d931c # v1.3.3
     with:
       tag: ${{ github.event.inputs.tag || '' }}
