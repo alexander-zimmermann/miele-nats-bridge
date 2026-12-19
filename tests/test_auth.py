@@ -124,11 +124,84 @@ async def test_rejected_refresh_token_is_not_retried(settings: Settings, status:
     route = respx.post(TOKEN_URL).mock(
         return_value=httpx.Response(status, json={"error": "invalid_grant"})
     )
+    metrics = Metrics()
+    async with httpx.AsyncClient() as http:
+        tokens = TokenManager(settings, metrics, http)
+        with pytest.raises(ConsentRequiredError):
+            await tokens.access_token()
+    assert route.call_count == 1
+    assert metrics.registry.get_sample_value("miele_consent_required") == 1
+
+
+def _persist(settings: Settings, token: str) -> None:
+    settings.miele_token_state_file.parent.mkdir(parents=True, exist_ok=True)
+    settings.miele_token_state_file.write_text(token)
+
+
+def _sent_tokens(route: respx.Route) -> list[str]:
+    bodies = (call.request.content.decode() for call in route.calls)
+    return [dict(p.split("=", 1) for p in body.split("&"))["refresh_token"] for body in bodies]
+
+
+@respx.mock
+async def test_rejected_persisted_token_falls_back_to_the_seed(settings: Settings) -> None:
+    # The state after a new consent round: the PVC holds the dead token, the
+    # re-sealed Secret the fresh one.
+    _persist(settings, "dead-token-from-pvc")
+    route = respx.post(TOKEN_URL).mock(
+        side_effect=[
+            httpx.Response(400, json={"error": "invalid_grant"}),
+            httpx.Response(200, json=token_response()),
+        ]
+    )
+    metrics = Metrics()
+    async with httpx.AsyncClient() as http:
+        assert await TokenManager(settings, metrics, http).access_token() == "access-1"
+
+    assert _sent_tokens(route) == ["dead-token-from-pvc", "seed-refresh-token"]
+    # The rotation replaces the dead token, so the next start does not ask again.
+    assert settings.miele_token_state_file.read_text() == "rotated-1"
+    assert metrics.registry.get_sample_value("miele_consent_required") == 0
+
+
+@respx.mock
+async def test_rejected_tokens_are_never_sent_again(settings: Settings) -> None:
+    _persist(settings, "dead-token-from-pvc")
+    route = respx.post(TOKEN_URL).mock(
+        return_value=httpx.Response(400, json={"error": "invalid_grant"})
+    )
     async with httpx.AsyncClient() as http:
         tokens = TokenManager(settings, Metrics(), http)
         with pytest.raises(ConsentRequiredError):
             await tokens.access_token()
-    assert route.call_count == 1
+        # Waiting for consent rechecks every minute; none of that reaches Miele.
+        with pytest.raises(ConsentRequiredError):
+            await tokens.access_token()
+
+    assert _sent_tokens(route) == ["dead-token-from-pvc", "seed-refresh-token"]
+
+
+@respx.mock
+async def test_resealed_seed_ends_the_lapse_without_a_restart(settings: Settings) -> None:
+    route = respx.post(TOKEN_URL).mock(
+        side_effect=[
+            httpx.Response(400, json={"error": "invalid_grant"}),
+            httpx.Response(200, json=token_response()),
+        ]
+    )
+    metrics = Metrics()
+    async with httpx.AsyncClient() as http:
+        tokens = TokenManager(settings, metrics, http)
+        with pytest.raises(ConsentRequiredError):
+            await tokens.access_token()
+
+        # kubelet swaps the file under the directory mount after a re-seal.
+        settings.miele_refresh_token_file.write_text("resealed-refresh-token")
+        assert await tokens.access_token() == "access-1"
+
+    assert _sent_tokens(route) == ["seed-refresh-token", "resealed-refresh-token"]
+    assert settings.miele_token_state_file.read_text() == "rotated-1"
+    assert metrics.registry.get_sample_value("miele_consent_required") == 0
 
 
 @respx.mock

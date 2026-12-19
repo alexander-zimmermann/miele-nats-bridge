@@ -57,11 +57,15 @@ class MieleBridge:
 
     async def _run(self) -> None:
         backoff = self._settings.sse_backoff_initial_seconds
+        consent_lapsed = False
         while True:
             try:
                 # A resync before every (re)connect closes the gap in which the
                 # stream was down and state changed unobserved.
                 await self._resync("reconnect" if self._last else "startup")
+                if consent_lapsed:
+                    logger.info("consent restored, the new refresh token was accepted")
+                    consent_lapsed = False
                 async for kind, payload in self._client.stream_events():
                     if kind == "devices" and isinstance(payload, dict):
                         self._handle_devices(payload)
@@ -70,9 +74,16 @@ class MieleBridge:
             except asyncio.CancelledError:
                 raise
             except ConsentRequiredError:
-                # Not retryable: only a new consent round produces a working
-                # refresh token, so fail the process instead of looping forever.
-                raise
+                # A restart cannot help and would page as a dead pod with every
+                # rule that watches one. Stay up with miele_consent_required 1
+                # and look for a re-sealed token: a file read, nothing to Miele.
+                if not consent_lapsed:
+                    logger.error(
+                        "consent lapsed: run miele-cloud-auth and re-seal the refresh token"
+                    )
+                    consent_lapsed = True
+                await asyncio.sleep(self._settings.consent_recheck_seconds)
+                continue
             except RateLimitedError as exc:
                 logger.warning("rate limited, sleeping %.0fs", exc.retry_after)
                 await asyncio.sleep(exc.retry_after)
