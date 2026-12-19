@@ -87,6 +87,7 @@ appliances:
 | `MIELE_REFRESH_TOKEN_FILE` | `.../credentials/refresh-token` | initial refresh token |
 | `MIELE_TOKEN_STATE_FILE` | `/var/lib/miele-nats-bridge/refresh-token` | rotated token (PVC) |
 | `TEMPERATURE_MIN_DELTA_C` | `0.5` | temperature drift worth a publish; `0` disables |
+| `CONSENT_RECHECK_SECONDS` | `60` | while consent has lapsed, how often to reread the Secret |
 | `NATS_SERVERS` | `nats://localhost:4222` | NATS endpoints |
 | `NATS_STREAM_NAME` | `MIELE` | JetStream stream to verify at startup |
 | `METRICS_PORT` | `9090` | `/metrics` and `/healthz` |
@@ -100,8 +101,17 @@ refresh token on every exchange**. The SealedSecret supplies only the initial re
 token; every rotation is persisted to the PVC, which then takes precedence. Writing back
 into the ArgoCD-managed Secret was rejected — it conflicts with GitOps ownership.
 
-A rejected refresh token is not retryable and exits the process rather than looping, since
-only a new consent round can produce a working one.
+When Miele rejects the persisted token (`400 invalid_grant`), the bridge tries the
+Secret's token once. If that one is rejected as well, consent has lapsed: the bridge stays
+up, sets `miele_consent_required 1` and `miele_connected 0`, and every
+`CONSENT_RECHECK_SECONDS` reads the Secret again. A rejected token is never sent again, so
+the wait costs Miele no requests. Exiting instead would only restart-loop the pod and page
+as a dead pod.
+
+To recover: run the bootstrap below, re-seal the new refresh token into the Secret and let
+it sync. The Secret is mounted as a directory, so the new token reaches the running pod
+within a couple of minutes. The bridge then sends it, persists the rotation over the dead
+token on the PVC, and resumes. No restart, and nothing to delete on the PVC.
 
 ## Bootstrap
 
@@ -127,12 +137,12 @@ though — use another browser, or pass `--manual` and paste the redirected URL 
 
 ## Metrics
 
-`miele_connected`, `miele_token_expiry_timestamp_seconds`, `miele_events_total`,
-`miele_api_errors_total`, `miele_resyncs_total`, `miele_messages_published_total`,
-`miele_publish_errors_total`, `nats_connected`.
+`miele_connected`, `miele_consent_required`, `miele_token_expiry_timestamp_seconds`,
+`miele_events_total`, `miele_api_errors_total`, `miele_resyncs_total`,
+`miele_messages_published_total`, `miele_publish_errors_total`, `nats_connected`.
 
 Liveness deliberately excludes cloud reachability: a Miele outage sets `miele_connected 0`
-instead of restart-looping the pod.
+and a lapsed consent `miele_consent_required 1`, instead of restart-looping the pod.
 
 ## Development
 

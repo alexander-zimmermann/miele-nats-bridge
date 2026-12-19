@@ -15,7 +15,7 @@ from nats_bridge_core import configure as configure_logging
 from nats_bridge_core import serve as serve_metrics
 from nats_bridge_core import watchdog_ok as logger_watchdog_ok
 
-from .auth import ConsentRequiredError, TokenManager
+from .auth import TokenManager
 from .bridge import MieleBridge
 from .client import MieleClient
 from .config import Settings
@@ -51,7 +51,8 @@ async def _amain() -> int:
 
     def is_healthy() -> bool:
         # Cloud reachability is deliberately NOT part of liveness: a Miele outage
-        # should page via miele_connected, not restart-loop the pod.
+        # or a lapsed consent should page via miele_connected and
+        # miele_consent_required, not restart-loop the pod.
         if not publisher.is_connected:
             return False
         return logger_watchdog_ok(time.monotonic())
@@ -71,8 +72,8 @@ async def _amain() -> int:
             bridge_task = await bridge.start()
             logger.info("bridge is up (%d appliance(s))", len(appliances))
 
-            # Wait for either a shutdown signal or the stream loop giving up, so
-            # a non-retryable failure ends the process instead of idling here.
+            # Wait for either a shutdown signal or the stream loop dying, so an
+            # unexpected failure ends the process instead of idling here.
             stop_task = asyncio.create_task(stop_event.wait())
             done, _ = await asyncio.wait(
                 {stop_task, bridge_task}, return_when=asyncio.FIRST_COMPLETED
@@ -80,11 +81,6 @@ async def _amain() -> int:
             stop_task.cancel()
             if bridge_task in done:
                 bridge_task.result()
-        except ConsentRequiredError:
-            # Restarting cannot help: the stored refresh token is dead and only a
-            # new consent round can produce a working one.
-            logger.exception("refresh token rejected, a new consent round is required")
-            return 1
         except Exception:
             logger.exception("fatal error in bridge startup/run")
             return 1

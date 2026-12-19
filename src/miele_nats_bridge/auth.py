@@ -5,6 +5,10 @@ long-lived refresh token, and rotates the refresh token on every exchange. The
 initial refresh token comes from the SealedSecret; every rotation afterwards is
 written to a PVC, because writing back into an ArgoCD-managed Secret would
 conflict with GitOps ownership.
+
+When Miele rejects the persisted token, the Secret's token is the only other
+candidate: after a new consent round it holds the fresh one. A rejected token is
+never sent again, so a bridge waiting for consent sends Miele nothing.
 """
 
 from __future__ import annotations
@@ -26,9 +30,10 @@ _REFRESH_BACKOFF_MAX = 120.0
 
 
 class ConsentRequiredError(RuntimeError):
-    """The refresh token is no longer accepted; a new consent round is required.
+    """Every known refresh token was rejected; a new consent round is required.
 
-    Retrying cannot fix this, so it is kept distinct from transient HTTP errors.
+    Retrying the same tokens cannot fix this, so it is kept distinct from
+    transient HTTP errors. Only a new seed in the Secret ends it.
     """
 
 
@@ -40,6 +45,8 @@ class TokenManager:
         self._client_id = settings.read_client_id()
         self._client_secret = settings.read_client_secret()
         self._refresh_token = settings.read_refresh_token()
+        # Tokens Miele answered with 400/401. A dead token does not come back.
+        self._rejected: set[str] = set()
         self._access_token: str | None = None
         self._expires_at = 0.0
         self._lock = asyncio.Lock()
@@ -55,6 +62,7 @@ class TokenManager:
             return self._access_token
 
     async def _refresh(self) -> None:
+        self._use_untried_token()
         backoff = _REFRESH_BACKOFF_INITIAL
         for attempt in range(1, _REFRESH_MAX_ATTEMPTS + 1):
             try:
@@ -82,9 +90,15 @@ class TokenManager:
                     # invalid_grant means the refresh token was revoked, expired or
                     # already superseded by a rotation we failed to persist.
                     self._metrics.api_errors.labels(reason="token_rejected").inc()
-                    raise ConsentRequiredError(
-                        f"refresh token rejected ({response.status_code}): {response.text[:200]}"
+                    logger.warning(
+                        "refresh token rejected (%d): %s",
+                        response.status_code,
+                        response.text[:200],
                     )
+                    self._rejected.add(self._refresh_token)
+                    # A different token is a new question, not a retry: no backoff.
+                    self._use_untried_token()
+                    continue
                 self._metrics.api_errors.labels(reason="token_http").inc()
                 logger.warning(
                     "token refresh failed with HTTP %d (attempt %d)",
@@ -98,6 +112,22 @@ class TokenManager:
 
         raise RuntimeError(f"token refresh failed after {_REFRESH_MAX_ATTEMPTS} attempts")
 
+    def _use_untried_token(self) -> None:
+        """Switch to the Secret's token if the current one was rejected.
+
+        Raises ConsentRequiredError when the Secret holds a rejected token as
+        well. The Secret is read fresh each time, so a re-sealed token is picked
+        up by the next call.
+        """
+        if self._refresh_token not in self._rejected:
+            return
+        seed = self._settings.read_seed_refresh_token()
+        if seed in self._rejected:
+            self._metrics.consent_required.set(1)
+            raise ConsentRequiredError("Miele rejected every known refresh token")
+        logger.info("trying the refresh token from the Secret")
+        self._refresh_token = seed
+
     def _store(self, payload: dict[str, object]) -> None:
         access_token = payload.get("access_token")
         if not isinstance(access_token, str) or not access_token:
@@ -108,6 +138,7 @@ class TokenManager:
         self._access_token = access_token
         self._expires_at = time.time() + lifetime
         self._metrics.token_expiry.set(self._expires_at)
+        self._metrics.consent_required.set(0)
 
         # Keycloak rotates the refresh token on every exchange. Persist it before
         # it is used, otherwise a crash here leaves only the superseded copy and

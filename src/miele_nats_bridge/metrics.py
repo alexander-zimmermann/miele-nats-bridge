@@ -36,6 +36,12 @@ class Metrics:
             "Unix timestamp at which the current access token expires",
             registry=self.registry,
         )
+        self.consent_required = Gauge(
+            "miele_consent_required",
+            "1 while Miele has rejected every known refresh token: only a new "
+            "consent round and a re-sealed Secret end it",
+            registry=self.registry,
+        )
         self.events = Counter(
             "miele_events_total",
             "Server-sent events received from the cloud by type (devices | actions | ping)",

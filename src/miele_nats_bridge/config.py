@@ -60,8 +60,8 @@ class Settings(NatsSettings):
     # OAuth2 client credentials (Secret).
     miele_client_id_file: Path = Path("/etc/miele-nats-bridge/credentials/client-id")
     miele_client_secret_file: Path = Path("/etc/miele-nats-bridge/credentials/client-secret")
-    # Initial refresh token from the SealedSecret; only read when the persisted
-    # one below is absent.
+    # Refresh token from the SealedSecret: the start value when the persisted one
+    # below is absent, and the way back in after a new consent round.
     miele_refresh_token_file: Path = Path("/etc/miele-nats-bridge/credentials/refresh-token")
     # Rotated refresh token, persisted on a PVC. Writing back into the
     # ArgoCD-managed Secret would conflict with GitOps ownership.
@@ -78,6 +78,9 @@ class Settings(NatsSettings):
     # every few seconds, so a timed GET /devices would only burn rate limit.
     sse_backoff_initial_seconds: float = 5.0
     sse_backoff_max_seconds: float = 300.0
+    # While consent has lapsed, how often to look for a new seed in the Secret.
+    # A look is a file read; no token goes to Miele until the seed has changed.
+    consent_recheck_seconds: float = 60.0
 
     # Smallest temperature movement worth a publish, in °C. Appliances report
     # 1/100 °C and drift continuously even while switched off. 0 disables it.
@@ -87,7 +90,9 @@ class Settings(NatsSettings):
     nats_subject_prefix: str = "miele"
     nats_stream_name: str = "MIELE"
 
-    @field_validator("token_refresh_margin_seconds", "sse_backoff_initial_seconds")
+    @field_validator(
+        "token_refresh_margin_seconds", "sse_backoff_initial_seconds", "consent_recheck_seconds"
+    )
     @classmethod
     def _positive(cls, v: float) -> float:
         if v <= 0:
@@ -141,13 +146,22 @@ class Settings(NatsSettings):
     def read_refresh_token(self) -> str:
         """Prefer the rotated token on the PVC; fall back to the Secret's seed.
 
-        The seed is only correct on first start. After the first refresh the
-        Secret's copy is stale, so the persisted file always wins when present.
+        After the first refresh the Secret's copy is stale, so the persisted
+        file wins when present. The seed only matters again once Miele rejects
+        the persisted token: see read_seed_refresh_token.
         """
         if self.miele_token_state_file.exists():
             token = self.miele_token_state_file.read_text().strip()
             if token:
                 return token
+        return self.read_seed_refresh_token()
+
+    def read_seed_refresh_token(self) -> str:
+        """The Secret's refresh token, read fresh on every call.
+
+        The Secret is mounted as a directory, so a re-sealed token reaches this
+        file without a pod restart.
+        """
         return self._read_secret(self.miele_refresh_token_file, "MIELE_REFRESH_TOKEN_FILE")
 
     def write_refresh_token(self, token: str) -> None:
