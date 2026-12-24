@@ -34,7 +34,7 @@ subjects:
         datapoint: Restzeit
         dpt: "7.006"
         seed_on_start: true
-        min_delta: 1
+        min_delta: 0
       temperature_c:
         datapoint: Ist-Temperatur
         dpt: "9.001"
