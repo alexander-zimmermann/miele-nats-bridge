@@ -40,20 +40,21 @@ class MieleBridge:
         self._by_id = {a.device_id: a for a in appliances}
         self._last: dict[tuple[str, str], dict[str, Any]] = {}
         self._unknown_ids: set[str] = set()
-        self._task: asyncio.Task[None] | None = None
+        self._tasks: list[asyncio.Task[None]] = []
 
     async def start(self) -> asyncio.Task[None]:
-        """Start the stream loop and hand back its task so the caller can watch it fail."""
-        self._task = asyncio.create_task(self._run())
-        return self._task
+        """Start both loops and hand back the stream task so the caller can watch it fail."""
+        stream = asyncio.create_task(self._run())
+        self._tasks = [stream, asyncio.create_task(self._poll_filling_levels())]
+        return stream
 
     async def stop(self) -> None:
-        if self._task is None:
-            return
-        self._task.cancel()
-        with contextlib.suppress(asyncio.CancelledError):
-            await self._task
-        self._task = None
+        for task in self._tasks:
+            task.cancel()
+        for task in self._tasks:
+            with contextlib.suppress(asyncio.CancelledError):
+                await task
+        self._tasks = []
 
     async def _run(self) -> None:
         backoff = self._settings.sse_backoff_initial_seconds
@@ -69,6 +70,8 @@ class MieleBridge:
                 async for kind, payload in self._client.stream_events():
                     if kind == "devices" and isinstance(payload, dict):
                         self._handle_devices(payload)
+                    elif kind == "actions" and isinstance(payload, dict):
+                        self._handle_actions(payload)
                 backoff = self._settings.sse_backoff_initial_seconds
                 logger.warning("event stream ended without error, reconnecting")
             except asyncio.CancelledError:
@@ -125,6 +128,36 @@ class MieleBridge:
             eco = normalize_eco(state)
             if eco:
                 self._publish_if_changed(appliance, "eco", appliance.eco_subject, eco)
+
+    def _handle_actions(self, actions: dict[str, Any]) -> None:
+        for device_id, permitted in actions.items():
+            appliance = self._by_id.get(device_id)
+            if appliance is not None and isinstance(permitted, dict):
+                self._publish_if_changed(appliance, "actions", appliance.actions_subject, permitted)
+
+    async def _poll_filling_levels(self) -> None:
+        while True:
+            try:
+                self._handle_filling_levels(await self._client.fetch_filling_levels())
+            except Exception as exc:
+                # An extra next to the stream: a failure waits for the next
+                # round and never touches the appliance state.
+                logger.warning("filling levels not available: %s", exc)
+            await asyncio.sleep(self._settings.filling_levels_poll_seconds)
+
+    def _handle_filling_levels(self, entries: list[dict[str, Any]]) -> None:
+        reported = 0
+        for entry in entries:
+            appliance = self._by_id.get(entry.get("deviceId", ""))
+            levels = entry.get("fillingLevels")
+            if appliance is None or not isinstance(levels, dict):
+                continue
+            known = {key: value for key, value in levels.items() if value is not None}
+            reported += bool(known)
+            self._publish_if_changed(
+                appliance, "filling_levels", appliance.filling_levels_subject, known
+            )
+        logger.info("filling levels: %d appliance(s) report any", reported)
 
     def _publish_if_changed(
         self, appliance: ApplianceConfig, kind: str, subject: str, payload: dict[str, Any]

@@ -62,7 +62,8 @@ class Metrics:
         )
         self.messages_published = Counter(
             "miele_messages_published_total",
-            "Normalized messages successfully published to NATS by kind (state | eco)",
+            "Messages successfully published to NATS by kind "
+            "(state | eco | actions | filling_levels)",
             ["device", "kind"],
             registry=self.registry,
         )
