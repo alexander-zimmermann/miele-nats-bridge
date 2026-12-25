@@ -5,7 +5,9 @@ so appliance state can be mirrored onto KNX group addresses and archived in Time
 
 ```
 Miele Cloud (SSE) --> miele-nats-bridge --> miele.<slug>.state
-                                        \-> miele.<slug>.eco
+                                        |-> miele.<slug>.eco
+                                        |-> miele.<slug>.actions
+Miele Cloud (hourly GET) --> miele-nats-bridge --> miele.<slug>.filling_levels
 ```
 
 Miele exposes no local API for the current Wi-Fi appliance generation, so this bridge is
@@ -18,9 +20,15 @@ stale while the WAN link is down, and nothing safety-relevant may depend on it.
 | --- | --- |
 | `miele.<slug>.state` | status, program, phase, durations, temperatures, signals, remote enable |
 | `miele.<slug>.eco` | `ecoFeedback` energy and water per programme run |
+| `miele.<slug>.actions` | the commands Miele accepts for the appliance right now, as sent |
+| `miele.<slug>.filling_levels` | consumables and maintenance counters, polled, as sent |
 
-Payloads are flat named scalars. Fields the appliance does not report are omitted rather
-than published as null, so a consumer keeps the last known value.
+`actions` and `filling_levels` keep Miele's own field names and values: they are recorded to
+learn what the appliances offer. `actions` is advisory, an offered command can still be
+rejected.
+
+The payloads of `state` and `eco` are flat named scalars. Fields the appliance does not
+report are omitted rather than published as null, so a consumer keeps the last known value.
 
 The cloud repeats the full state of every appliance every few seconds; the bridge
 publishes only when a normalized payload actually changed.
@@ -88,6 +96,7 @@ appliances:
 | `MIELE_TOKEN_STATE_FILE` | `/var/lib/miele-nats-bridge/refresh-token` | rotated token (PVC) |
 | `TEMPERATURE_MIN_DELTA_C` | `0.5` | temperature drift worth a publish; `0` disables |
 | `CONSENT_RECHECK_SECONDS` | `60` | while consent has lapsed, how often to reread the Secret |
+| `FILLING_LEVELS_POLL_SECONDS` | `3600` | how often to query the filling levels |
 | `NATS_SERVERS` | `nats://localhost:4222` | NATS endpoints |
 | `NATS_STREAM_NAME` | `MIELE` | JetStream stream to verify at startup |
 | `METRICS_PORT` | `9090` | `/metrics` and `/healthz` |

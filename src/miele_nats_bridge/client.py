@@ -79,6 +79,15 @@ class MieleClient:
             raise RuntimeError(f"GET programs returned {type(payload).__name__}, expected array")
         return payload
 
+    async def fetch_filling_levels(self) -> list[dict[str, Any]]:
+        """Consumables and maintenance counters, one entry per appliance."""
+        payload = await self._get("/devices/fillingLevels")
+        if not isinstance(payload, list):
+            raise RuntimeError(
+                f"GET fillingLevels returned {type(payload).__name__}, expected array"
+            )
+        return payload
+
     async def _get(self, path: str) -> Any:
         headers = await self._headers()
         headers["Accept"] = "application/json"

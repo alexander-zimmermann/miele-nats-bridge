@@ -52,6 +52,14 @@ class ApplianceConfig(BaseModel):
     def eco_subject(self) -> str:
         return f"{self.subject_prefix}.{self.name}.eco"
 
+    @property
+    def actions_subject(self) -> str:
+        return f"{self.subject_prefix}.{self.name}.actions"
+
+    @property
+    def filling_levels_subject(self) -> str:
+        return f"{self.subject_prefix}.{self.name}.filling_levels"
+
 
 class Settings(NatsSettings):
     # Appliances: non-secret mapping in a YAML file (ConfigMap).
@@ -81,6 +89,8 @@ class Settings(NatsSettings):
     # While consent has lapsed, how often to look for a new seed in the Secret.
     # A look is a file read; no token goes to Miele until the seed has changed.
     consent_recheck_seconds: float = 60.0
+    # The stream does not carry filling levels, so they are polled.
+    filling_levels_poll_seconds: float = 3600.0
 
     # Smallest temperature movement worth a publish, in °C. Appliances report
     # 1/100 °C and drift continuously even while switched off. 0 disables it.
@@ -91,7 +101,10 @@ class Settings(NatsSettings):
     nats_stream_name: str = "MIELE"
 
     @field_validator(
-        "token_refresh_margin_seconds", "sse_backoff_initial_seconds", "consent_recheck_seconds"
+        "token_refresh_margin_seconds",
+        "sse_backoff_initial_seconds",
+        "consent_recheck_seconds",
+        "filling_levels_poll_seconds",
     )
     @classmethod
     def _positive(cls, v: float) -> float:
