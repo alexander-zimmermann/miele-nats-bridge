@@ -176,7 +176,7 @@ def test_every_status_text_fits_dpt_16_001() -> None:
 
     Asserted directly rather than through xknx, which this bridge does not depend on.
     """
-    from miele_nats_bridge.normalize import KNX_TEXT_MAX, STATUS_SHORT, _knx_text
+    from miele_nats_bridge.normalize import KNX_TEXT_MAX, TEXT_SHORT, _knx_text
 
     observed = [
         "Aus",
@@ -187,8 +187,83 @@ def test_every_status_text_fits_dpt_16_001() -> None:
         "Ende",
         "Abbruch",
         "nicht verbunden",
-        *STATUS_SHORT.values(),
+        *TEXT_SHORT.values(),
     ]
     for name in observed:
         encoded = _knx_text(name).encode("latin-1")
         assert len(encoded) <= KNX_TEXT_MAX, name
+
+
+def test_power_follows_the_status_and_stays_unknown_while_disconnected() -> None:
+    assert normalize_state("backofen", _status(1, "Aus"))["power"] is False
+    assert normalize_state("backofen", _status(2, "Bereit"))["power"] is True
+    assert normalize_state("kaffeemaschine", _status(147, ""))["power"] is True
+    assert "power" not in normalize_state("backofen", _status(255, "nicht verbunden"))
+
+
+def test_program_and_phase_texts_reset_when_nothing_runs() -> None:
+    """Omitting them would leave the last programme on the display forever."""
+    running = {
+        **IDLE_OVEN,
+        "ProgramID": {"value_raw": 13, "value_localized": "Heißluft\xa0plus"},
+        "programPhase": {"value_raw": 3073, "value_localized": "Aufheizen"},
+        "programType": {"value_raw": 0, "value_localized": ""},
+    }
+    out = normalize_state("backofen", running)
+    assert out["program_text"] == "Heißluft plus"
+    assert out["phase_text"] == "Aufheizen"
+    assert out["program_type_text"] == "Normal"
+
+    idle = {**IDLE_OVEN, "programType": {"value_raw": 0, "value_localized": ""}}
+    out = normalize_state("backofen", idle)
+    assert (out["program_text"], out["phase_text"], out["program_type_text"]) == ("-", "-", "-")
+
+
+def test_short_form_matches_the_spelling_miele_sends() -> None:
+    """The space after the slash is Miele's; without it the name would just be cut."""
+    state = {**IDLE_OVEN, "ProgramID": {"value_raw": 24, "value_localized": "Ober-/\xa0Unterhitze"}}
+    assert normalize_state("backofen", state)["program_text"] == "Ober-/Unterh."
+
+
+def test_program_without_a_name_shows_its_code() -> None:
+    state = {**IDLE_OVEN, "ProgramID": {"value_raw": 24787, "value_localized": ""}}
+    assert normalize_state("kaffeemaschine", state)["program_text"] == "Code 24787"
+
+
+def test_program_type_prefers_the_text_miele_sends() -> None:
+    state = {**IDLE_OVEN, "programType": {"value_raw": 2, "value_localized": "Automatikprogr."}}
+    assert normalize_state("dampfgarer", state)["program_type_text"] == "Automatikprogr"
+    state["programType"] = {"value_raw": 2, "value_localized": ""}
+    out = normalize_state("dampfgarer", state)
+    assert out["program_type"] == 2
+    assert out["program_type_text"] == "Automatik"
+
+
+def test_text_outside_latin_1_stays_encodable() -> None:
+    state = {**IDLE_OVEN, "ProgramID": {"value_raw": 13, "value_localized": "Pizza – kross"}}
+    assert normalize_state("backofen", state)["program_text"] == "Pizza ? kross"
+
+
+def test_eco_carries_the_units_of_the_bus() -> None:
+    """DPT 13.010 counts Wh and DPT 5.001 takes per cent; Miele sends kWh and 0..1."""
+    state = {
+        **IDLE_OVEN,
+        "ecoFeedback": {
+            "currentEnergyConsumption": {"unit": "kWh", "value": 0.7},
+            "currentWaterConsumption": {"unit": "l", "value": 11.5},
+            "energyForecast": 0.6,
+            "waterForecast": 0.55,
+        },
+    }
+    out = normalize_eco(state)
+    assert out["energy_wh"] == 700
+    assert out["energy_forecast_pct"] == 60
+    assert out["water_forecast_pct"] == 55
+
+
+def test_energy_in_an_unexpected_unit_is_not_converted() -> None:
+    state = {
+        **IDLE_OVEN,
+        "ecoFeedback": {"currentEnergyConsumption": {"unit": "Wh", "value": 700}},
+    }
+    assert "energy_wh" not in normalize_eco(state)
