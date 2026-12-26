@@ -145,7 +145,7 @@ async def test_command_reaches_miele_in_its_own_terms(
 async def test_program_number_is_the_one_shown_on_the_bus(
     kitchen: _Kitchen, miele: respx.MockRouter
 ) -> None:
-    """Programm-Status shows 2 for coffee, so 2 has to order it."""
+    """Programm-Status shows 2 for an espresso, so 2 has to order one."""
     await kitchen.send("miele.kaffeemaschine.command.program", _payload(2))
     assert json.loads(miele.calls.last.request.content) == {"programId": 24001}
 
