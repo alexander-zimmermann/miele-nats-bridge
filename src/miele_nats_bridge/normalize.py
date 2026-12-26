@@ -42,12 +42,37 @@ _TEMPERATURE_FIELDS: tuple[tuple[str, str], ...] = (
 TEMPERATURE_KEYS = frozenset(key for key, _ in _TEMPERATURE_FIELDS)
 
 # DPT 16.001 carries exactly 14 bytes, and Latin-1 spends one byte per character,
-# so the character count is the budget. Miele's own wording overruns it for two
-# states; those get a short form, everything else travels unchanged.
+# so the character count is the budget. Miele's own wording overruns it in places;
+# those names get a short form, everything else travels unchanged.
 KNX_TEXT_MAX = 14
-STATUS_SHORT: dict[str, str] = {
+TEXT_SHORT: dict[str, str] = {
+    # status
     "Programm gewählt": "Progr. gewählt",
     "nicht verbunden": "Getrennt",
+    # programs
+    "Ober-/Unterhitze": "Ober-/Unterh.",
+    "Caffè Americano": "Caffè Americ.",
+    "Cappuccino Italiano": "Capp. Italiano",
+    "Espresso macchiato": "Espresso mac.",
+    "Latte macchiato": "Latte macch.",
+}
+
+# What a text shows while there is nothing to name. Published rather than
+# omitted: the display would otherwise keep the last programme forever.
+NO_TEXT = "-"
+
+# status: 1 = off, 255 = not connected. Everything else is an appliance that is on.
+_STATUS_OFF = 1
+_STATUS_NOT_CONNECTED = 255
+
+# programType as Home Assistant's Miele integration names it, for the events
+# that carry no text of their own.
+PROGRAM_TYPE_TEXT: dict[int, str] = {
+    0: "Normal",
+    1: "Eigenes",
+    2: "Automatik",
+    3: "Automatik",
+    4: "Wartung",
 }
 
 # light: 1 = on, 2 = off. Any other value is left to the raw field alone.
@@ -116,13 +141,22 @@ def _localized(field: Any) -> str | None:
 
 
 def _knx_text(name: str) -> str:
-    """Fit a status name into the 14 characters DPT 16.001 allows."""
-    text = STATUS_SHORT.get(name, name)
+    """Fit a name into the 14 Latin-1 characters DPT 16.001 allows."""
+    text = TEXT_SHORT.get(name, name).encode("latin-1", "replace").decode("latin-1")
     if len(text) <= KNX_TEXT_MAX:
         return text
     # A name nobody has shortened yet: cut rather than drop, so the display
     # shows something recognisable and the missing short form is obvious.
     return text[:KNX_TEXT_MAX].rstrip()
+
+
+def _code_text(raw: int, name: str | None) -> str:
+    """Display text of a code: its name, its number, or a dash for "none"."""
+    if name:
+        return _knx_text(name)
+    # Some codes carry no plain text at all (the coffee system's status 147).
+    # Naming them ourselves would be a guess, so the display says which code it is.
+    return f"Code {raw}" if raw else NO_TEXT
 
 
 def normalize_state(slug: str, state: dict[str, Any]) -> dict[str, Any]:
@@ -133,16 +167,18 @@ def normalize_state(slug: str, state: dict[str, Any]) -> dict[str, Any]:
     status = _raw(state.get("status"))
     if status is not None:
         out["status"] = status
+        # Unknown while disconnected, so the last known value stays.
+        if status != _STATUS_NOT_CONNECTED:
+            out["power"] = status != _STATUS_OFF
     status_name = _localized(state.get("status"))
     if status_name:
         out["status_name"] = status_name
         out["status_text"] = _knx_text(status_name)
     elif status is not None:
-        # Some codes carry no plain text at all (the coffee system's 147). Naming
-        # them ourselves would be a guess, so the display says which code it is.
-        out["status_text"] = f"Code {status}"
+        out["status_text"] = _code_text(status, None)
 
-    # Program and phase: compact index for KNX, raw id and name for archival.
+    # Program and phase: compact index and short text for KNX, raw id and name
+    # for archival.
     program_raw = _raw(state.get("ProgramID"))
     if program_raw is not None:
         out["program_id"] = program_raw
@@ -150,6 +186,17 @@ def normalize_state(slug: str, state: dict[str, Any]) -> dict[str, Any]:
     program_name = _localized(state.get("ProgramID"))
     if program_name:
         out["program_name"] = program_name
+    if program_raw is not None:
+        out["program_text"] = _code_text(program_raw, program_name)
+
+    type_raw = _raw(state.get("programType"))
+    if type_raw is not None:
+        out["program_type"] = type_raw
+        type_name = _localized(state.get("programType")) or PROGRAM_TYPE_TEXT.get(type_raw)
+        # 0 is both "normal programme" and "no programme at all".
+        out["program_type_text"] = (
+            _code_text(type_raw, type_name) if program_raw or type_raw else NO_TEXT
+        )
 
     phase_raw = _raw(state.get("programPhase"))
     if phase_raw is not None:
@@ -158,6 +205,8 @@ def normalize_state(slug: str, state: dict[str, Any]) -> dict[str, Any]:
     phase_name = _localized(state.get("programPhase"))
     if phase_name:
         out["phase_name"] = phase_name
+    if phase_raw is not None:
+        out["phase_text"] = _code_text(phase_raw, phase_name)
 
     for key, source in (
         ("remaining_minutes", "remainingTime"),
@@ -187,6 +236,7 @@ def normalize_state(slug: str, state: dict[str, Any]) -> dict[str, Any]:
         for key, source in (
             ("remote_control", "fullRemoteControl"),
             ("mobile_start", "mobileStart"),
+            ("smart_grid", "smartGrid"),
         ):
             value = remote.get(source)
             if isinstance(value, bool):
@@ -224,6 +274,9 @@ def normalize_eco(state: dict[str, Any]) -> dict[str, Any]:
             unit = entry.get("unit")
             if isinstance(unit, str) and unit:
                 out[f"{key}_unit"] = unit
+    # DPT 13.010 counts whole Wh.
+    if out.get("energy_kwh_unit") == "kWh" and "energy_kwh" in out:
+        out["energy_wh"] = round(out["energy_kwh"] * 1000)
 
     for key, source in (
         ("energy_forecast", "energyForecast"),
@@ -232,5 +285,7 @@ def normalize_eco(state: dict[str, Any]) -> dict[str, Any]:
         value = eco.get(source)
         if isinstance(value, int | float):
             out[key] = float(value)
+            # Miele estimates 0..1, DPT 5.001 takes per cent.
+            out[f"{key}_pct"] = round(value * 100)
 
     return out
