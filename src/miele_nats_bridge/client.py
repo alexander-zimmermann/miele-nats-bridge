@@ -1,4 +1,4 @@
-"""Miele 3rd Party API access: REST reads plus the server-sent event stream.
+"""Miele 3rd Party API access: REST reads, commands and the server-sent event stream.
 
 Localization has to be requested **both ways**, because the two halves of the API
 disagree about how: the REST endpoints honour only the documented ``?language=``
@@ -28,6 +28,8 @@ logger = logging.getLogger(__name__)
 # own keep-alive interval so a silent connection is noticed and reconnected.
 _SSE_READ_TIMEOUT = 300.0
 _REST_TIMEOUT = 30.0
+# Commands are handled one after the other, so a hanging one holds up the next.
+_COMMAND_TIMEOUT = 10.0
 
 # Keep-alive event: carries a bare timestamp, not JSON, roughly every 20s.
 _KEEPALIVE_EVENT = "ping"
@@ -39,6 +41,14 @@ class RateLimitedError(RuntimeError):
     def __init__(self, retry_after: float) -> None:
         super().__init__(f"rate limited, retry after {retry_after:.0f}s")
         self.retry_after = retry_after
+
+
+class CommandExpiredError(RuntimeError):
+    """The command was too old by the time it could be sent, so it was not."""
+
+
+class CommandRejectedError(RuntimeError):
+    """Miele understood the command and refused it (HTTP 4xx)."""
 
 
 class MieleClient:
@@ -87,6 +97,32 @@ class MieleClient:
                 f"GET fillingLevels returned {type(payload).__name__}, expected array"
             )
         return payload
+
+    async def send_command(
+        self, device_id: str, endpoint: str, body: dict[str, Any], not_after: float
+    ) -> None:
+        """PUT one command, once. ``not_after`` is the Unix time it expires at."""
+        headers = await self._headers()
+        # Checked here and not earlier: refreshing the token can take minutes.
+        late = time.time() - not_after
+        if late > 0:
+            raise CommandExpiredError(f"{late:.0f}s too late")
+        response = await self._http.put(
+            f"{self._settings.api_base}/devices/{device_id}/{endpoint}",
+            headers=headers,
+            json=body,
+            timeout=_COMMAND_TIMEOUT,
+        )
+        if response.status_code == httpx.codes.TOO_MANY_REQUESTS:
+            self._metrics.api_errors.labels(reason="rate_limited").inc()
+            raise RateLimitedError(_retry_after(response))
+        # A refusal answers the command and says nothing about the API's health,
+        # so it stays out of api_errors, which pages.
+        if response.is_client_error:
+            raise CommandRejectedError(f"HTTP {response.status_code} {response.text[:200]}")
+        if not response.is_success:
+            self._metrics.api_errors.labels(reason=f"http_{response.status_code}").inc()
+            raise RuntimeError(f"HTTP {response.status_code} {response.text[:200]}")
 
     async def _get(self, path: str) -> Any:
         headers = await self._headers()

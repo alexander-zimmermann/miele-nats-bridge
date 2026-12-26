@@ -56,6 +56,10 @@ class MieleBridge:
                 await task
         self._tasks = []
 
+    def last_payload(self, name: str, kind: str) -> dict[str, Any]:
+        """The last published payload of one appliance; empty before the first."""
+        return self._last.get((name, kind), {})
+
     async def _run(self) -> None:
         backoff = self._settings.sse_backoff_initial_seconds
         consent_lapsed = False

@@ -1,4 +1,4 @@
-"""Entry point: wire config, metrics, auth, client, publisher and bridge; handle signals."""
+"""Entry point: wire config, metrics, auth, client, publisher, bridge and commands."""
 
 from __future__ import annotations
 
@@ -18,6 +18,7 @@ from nats_bridge_core import watchdog_ok as logger_watchdog_ok
 from .auth import TokenManager
 from .bridge import MieleBridge
 from .client import MieleClient
+from .commands import CommandHandler
 from .config import Settings
 from .metrics import Metrics
 
@@ -67,9 +68,11 @@ async def _amain() -> int:
             tokens = TokenManager(settings, metrics, http)
             client = MieleClient(settings, metrics, tokens, http)
             bridge = MieleBridge(settings, appliances, client, publisher, metrics)
+            commands = CommandHandler(settings, appliances, bridge, client, publisher, metrics)
 
             await publisher.connect()
             bridge_task = await bridge.start()
+            await commands.start()
             logger.info("bridge is up (%d appliance(s))", len(appliances))
 
             # Wait for either a shutdown signal or the stream loop dying, so an
