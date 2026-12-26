@@ -5,6 +5,26 @@
 subjects:
   state:
     fields:
+      power:
+        datapoint: Ein/Aus-Status
+        dpt: "1.011"
+        seed_on_start: true
+        min_delta: 0
+      remote_control:
+        datapoint: Fernsteuerung
+        dpt: "1.003"
+        seed_on_start: true
+        min_delta: 0
+      mobile_start:
+        datapoint: MobileStart
+        dpt: "1.003"
+        seed_on_start: true
+        min_delta: 0
+      smart_grid:
+        datapoint: SmartGrid
+        dpt: "1.003"
+        seed_on_start: true
+        min_delta: 0
       status:
         datapoint: Status
         dpt: "5.010"
@@ -20,18 +40,63 @@ subjects:
         dpt: "1.005"
         seed_on_start: true
         min_delta: 0
+      info:
+        datapoint: Hinweis
+        dpt: "1.005"
+        seed_on_start: true
+        min_delta: 0
+      door_open:
+        datapoint: Tür-Offen
+        dpt: "1.019"
+        seed_on_start: true
+        min_delta: 0
+      light:
+        datapoint: Licht-Status
+        dpt: "1.011"
+        seed_on_start: true
+        min_delta: 0
       program:
-        datapoint: Programm
+        datapoint: Programm-Status
         dpt: "5.010"
         seed_on_start: true
         min_delta: 0
-      phase:
-        datapoint: Programm-Phase
+      program_text:
+        datapoint: Programm-Statustext
+        dpt: "16.001"
+        seed_on_start: true
+        min_delta: 0
+      program_type:
+        datapoint: Programm-Art-Status
         dpt: "5.010"
+        seed_on_start: true
+        min_delta: 0
+      program_type_text:
+        datapoint: Programm-Art-Statustext
+        dpt: "16.001"
+        seed_on_start: true
+        min_delta: 0
+      phase:
+        datapoint: Programm-Phase-Status
+        dpt: "5.010"
+        seed_on_start: true
+        min_delta: 0
+      phase_text:
+        datapoint: Programm-Phase-Statustext
+        dpt: "16.001"
+        seed_on_start: true
+        min_delta: 0
+      start_minutes:
+        datapoint: Startzeit-Status
+        dpt: "7.006"
         seed_on_start: true
         min_delta: 0
       remaining_minutes:
         datapoint: Restzeit
+        dpt: "7.006"
+        seed_on_start: true
+        min_delta: 0
+      elapsed_minutes:
+        datapoint: Laufzeit
         dpt: "7.006"
         seed_on_start: true
         min_delta: 0
@@ -40,24 +105,72 @@ subjects:
         dpt: "9.001"
         seed_on_start: true
         min_delta: 0.5
+      target_temperature_c:
+        datapoint: Soll-Temperatur
+        dpt: "9.001"
+        seed_on_start: true
+        min_delta: 0
       core_temperature_c:
         datapoint: Kern-Ist-Temperatur
         dpt: "9.001"
         seed_on_start: true
         min_delta: 0.5
-      door_open:
-        datapoint: Tür-Offen
-        dpt: "1.019"
+      core_target_temperature_c:
+        datapoint: Kern-Soll-Temperatur
+        dpt: "9.001"
         seed_on_start: true
         min_delta: 0
-      info:
-        # Named per product: "finished" on dishwasher and oven, a general notice elsewhere
-        datapoint: [Hinweis-Fertig, Hinweis]
-        dpt: "1.005"
+  eco:
+    fields:
+      energy_wh:
+        datapoint: Energieverbrauch
+        dpt: "13.010"
         seed_on_start: true
         min_delta: 0
-      remote_control:
-        datapoint: Fernsteuerung
-        dpt: "1.003"
+      water_l:
+        datapoint: Wasserverbrauch
+        dpt: "14.005"
+        seed_on_start: true
+        min_delta: 0
+      energy_forecast_pct:
+        datapoint: Energie-Prognose
+        dpt: "5.001"
+        seed_on_start: true
+        min_delta: 0
+      water_forecast_pct:
+        datapoint: Wasser-Prognose
+        dpt: "5.001"
+        seed_on_start: true
+        min_delta: 0
+  filling_levels:
+    fields:
+      saltFillingLevel:
+        datapoint: Salz-Füllstand
+        dpt: "5.001"
+        seed_on_start: true
+        min_delta: 0
+      rinseAidFillingLevel:
+        datapoint: Klarspüler-Füllstand
+        dpt: "5.001"
+        seed_on_start: true
+        min_delta: 0
+      powerDiscFillingLevel:
+        datapoint: PowerDisk-Füllstand
+        dpt: "5.001"
+        seed_on_start: true
+        min_delta: 0
+      descalingCounter:
+        datapoint: Entkalken-Zähler
+        dpt: "5.010"
+        seed_on_start: true
+        min_delta: 0
+      degreasingCounter:
+        datapoint: Entfetten-Zähler
+        dpt: "5.010"
+        seed_on_start: true
+        min_delta: 0
+      milkCleaningCounter:
+        datapoint: Milchsystem-Zähler
+        dpt: "5.010"
         seed_on_start: true
         min_delta: 0
