@@ -50,11 +50,15 @@ TEXT_SHORT: dict[str, str] = {
     "Programm gewählt": "Progr. gewählt",
     "nicht verbunden": "Getrennt",
     # programs
-    "Ober-/Unterhitze": "Ober-/Unterh.",
-    "Caffè Americano": "Caffè Americ.",
-    "Cappuccino Italiano": "Capp. Italiano",
-    "Espresso macchiato": "Espresso mac.",
+    "Essgeschirr wärmen": "Essgeschirr",
     "Latte macchiato": "Latte macch.",
+    "Niedertemperatur garen": "Niedertemp.",
+    "Niedertemperaturgaren": "Niedertemp.",
+    "Ober-/ Unterhitze": "Ober-/Unterh.",
+    "Speisen warmhalten": "Speisen warm",
+    # phases
+    "Energiesparphase": "Energiesparen",
+    "Vorgang beendet": "Beendet",
 }
 
 # What a text shows while there is nothing to name. Published rather than

@@ -219,6 +219,12 @@ def test_program_and_phase_texts_reset_when_nothing_runs() -> None:
     assert (out["program_text"], out["phase_text"], out["program_type_text"]) == ("-", "-", "-")
 
 
+def test_short_form_matches_the_spelling_miele_sends() -> None:
+    """The space after the slash is Miele's; without it the name would just be cut."""
+    state = {**IDLE_OVEN, "ProgramID": {"value_raw": 24, "value_localized": "Ober-/\xa0Unterhitze"}}
+    assert normalize_state("backofen", state)["program_text"] == "Ober-/Unterh."
+
+
 def test_program_without_a_name_shows_its_code() -> None:
     state = {**IDLE_OVEN, "ProgramID": {"value_raw": 24787, "value_localized": ""}}
     assert normalize_state("kaffeemaschine", state)["program_text"] == "Code 24787"
