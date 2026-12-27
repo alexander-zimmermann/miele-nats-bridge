@@ -18,14 +18,13 @@ stale while the WAN link is down, and nothing safety-relevant may depend on it.
 
 | Subject | Contents |
 | --- | --- |
-| `miele.<slug>.state` | status, program, phase, durations, temperatures, signals, remote enable |
-| `miele.<slug>.eco` | `ecoFeedback` energy and water per programme run |
+| `miele.<slug>.state` | on/off, status, program, phase, durations, temperatures, signals, light, remote enable |
+| `miele.<slug>.eco` | `ecoFeedback` energy and water per programme run, and Miele's forecasts |
 | `miele.<slug>.actions` | the commands Miele accepts for the appliance right now, as sent |
 | `miele.<slug>.filling_levels` | consumables and maintenance counters, polled, as sent |
 
-`actions` and `filling_levels` keep Miele's own field names and values: they are recorded to
-learn what the appliances offer. `actions` is advisory, an offered command can still be
-rejected.
+`actions` and `filling_levels` keep Miele's own field names and values. `actions` is
+advisory, an offered command can still be rejected.
 
 The payloads of `state` and `eco` are flat named scalars. Fields the appliance does not
 report are omitted rather than published as null, so a consumer keeps the last known value.
@@ -56,21 +55,25 @@ The Miele dialect is resolved here so downstream consumers see scalars only:
   phase blocks are shifted. The raw code and plain-text name are published unshifted. See
   `programs.py`.
 - Program names contain non-breaking spaces, which are normalized to plain spaces.
-- `status_text` carries the status as words for a KNX DPT 16.001 group address, which holds
-  exactly 14 bytes. Miele's own wording overruns that for two states, so those have a short
-  form; a code with no plain text at all becomes `Code <n>` rather than an invented word. The
-  untruncated `status_name` still travels alongside for the archive.
+- `status_text`, `program_text`, `phase_text` and `program_type_text` carry the words for a
+  KNX DPT 16.001 group address, which holds exactly 14 bytes of Latin-1. Names that overrun
+  it have a short form in `TEXT_SHORT`, any other is cut. A code with no plain text at all
+  becomes `Code <n>` rather than an invented word, and "nothing running" is a `-`, so the
+  display does not keep the last programme. The untruncated `*_name` still travels alongside
+  for the archive.
+- `power` is false for status 1 (off) and true for every other one. It is omitted while the
+  appliance is disconnected, because Miele does not know then.
+- `ecoFeedback` arrives in kWh and as 0..1 forecasts. `energy_wh` and `*_forecast_pct` carry
+  the same values in the units of DPT 13.010 and 5.001.
 
 ## KNX descriptor
 
-`knx.yaml` at the package root declares which `state` fields are meant for the bus,
-under which datapoint name, with which DPT and writer behaviour — the format
-`nats-bridge-core` defines. lares binds each appliance to its group-address name
-prefix and generates the writer rules from both; the descriptor itself knows no
-appliances and no addresses. `info` lists two datapoint names because Miele's
-products disagree (`Hinweis-Fertig` on the dishwasher and oven, `Hinweis` elsewhere);
-the generator takes the first the catalog has. A test loads the descriptor through
-the core loader and fails on any field the normalized payload does not carry.
+`knx.yaml` at the package root declares which fields of `state`, `eco` and `filling_levels`
+are meant for the bus, under which datapoint name, with which DPT and writer behaviour — the
+format `nats-bridge-core` defines. lares binds each appliance to its group-address name prefix
+and generates the writer rules from both; the descriptor itself knows no appliances and no
+addresses. A datapoint the catalog does not have for an appliance is left out there. A test
+loads the descriptor through the core loader and fails on any field the payloads do not carry.
 
 ## Configuration
 
