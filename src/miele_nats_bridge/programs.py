@@ -72,6 +72,13 @@ def compact_program(slug: str, raw: int | None) -> int:
     return _compact(PROGRAM_OFFSET, slug, raw)
 
 
+def expand_program(slug: str, value: int) -> int:
+    """The Miele ProgramID behind a compacted value: the inverse for 1..254."""
+    if slug not in PROGRAM_OFFSET:
+        raise ValueError(f"no program numbering known for {slug!r}")
+    return value + PROGRAM_OFFSET[slug]
+
+
 def compact_phase(slug: str, raw: int | None) -> int:
     """Shift a raw programPhase into 1..254, or OTHER when it falls outside the block."""
     return _compact(PHASE_OFFSET, slug, raw)

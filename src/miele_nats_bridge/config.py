@@ -15,8 +15,7 @@ AUTH_URL = "https://auth.domestic.miele-iot.com/partner/realms/mcs/protocol/open
 TOKEN_URL = "https://auth.domestic.miele-iot.com/partner/realms/mcs/protocol/openid-connect/token"
 API_BASE = "https://api.mcs3.miele.com/v1"
 
-# Read is what the bridge needs; write is requested at consent time so the command
-# path can reuse the same refresh token without a second consent round.
+# Read for the state, write for the commands.
 SCOPES = "openid mcs_thirdparty_read mcs_thirdparty_write"
 
 
@@ -75,6 +74,9 @@ class Settings(NatsSettings):
     # ArgoCD-managed Secret would conflict with GitOps ownership.
     miele_token_state_file: Path = Path("/var/lib/miele-nats-bridge/refresh-token")
 
+    # Appliances whose commands are ignored, on the same PVC as the token.
+    miele_lock_state_file: Path = Path("/var/lib/miele-nats-bridge/locks.json")
+
     api_base: str = API_BASE
     token_url: str = TOKEN_URL
     # The events endpoint ignores ?language=; only the Accept-Language header works.
@@ -92,6 +94,9 @@ class Settings(NatsSettings):
     # The stream does not carry filling levels, so they are polled.
     filling_levels_poll_seconds: float = 3600.0
 
+    # A command older than this is dropped instead of sent late.
+    command_max_age_seconds: float = 30.0
+
     # Smallest temperature movement worth a publish, in °C. Appliances report
     # 1/100 °C and drift continuously even while switched off. 0 disables it.
     temperature_min_delta_c: float = 0.5
@@ -105,6 +110,7 @@ class Settings(NatsSettings):
         "sse_backoff_initial_seconds",
         "consent_recheck_seconds",
         "filling_levels_poll_seconds",
+        "command_max_age_seconds",
     )
     @classmethod
     def _positive(cls, v: float) -> float:
@@ -118,6 +124,10 @@ class Settings(NatsSettings):
         if v < 0:
             raise ValueError("must be >= 0 °C")
         return v
+
+    @property
+    def command_subject_filter(self) -> str:
+        return f"{self.nats_subject_prefix}.*.command.*"
 
     def load_appliances(self) -> list[ApplianceConfig]:
         """Parse the appliances YAML; raises on an empty list or duplicate ids/names."""

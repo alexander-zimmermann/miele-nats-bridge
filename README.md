@@ -1,13 +1,15 @@
 # miele-nats-bridge
 
 Bridges Miele kitchen appliances from the Miele 3rd Party Cloud API to NATS JetStream,
-so appliance state can be mirrored onto KNX group addresses and archived in TimescaleDB.
+so appliance state can be mirrored onto KNX group addresses and archived in TimescaleDB, and
+takes commands the other way.
 
 ```
 Miele Cloud (SSE) --> miele-nats-bridge --> miele.<slug>.state
                                         |-> miele.<slug>.eco
                                         |-> miele.<slug>.actions
 Miele Cloud (hourly GET) --> miele-nats-bridge --> miele.<slug>.filling_levels
+Miele Cloud (PUT) <-- miele-nats-bridge <-- miele.<slug>.command.<function>
 ```
 
 Miele exposes no local API for the current Wi-Fi appliance generation, so this bridge is
@@ -66,6 +68,41 @@ The Miele dialect is resolved here so downstream consumers see scalars only:
 - `ecoFeedback` arrives in kWh and as 0..1 forecasts. `energy_wh` and `*_forecast_pct` carry
   the same values in the units of DPT 13.010 and 5.001.
 
+## Commands
+
+`miele.<slug>.command.<function>` on core NATS, one JSON object per command:
+
+```json
+{"value": 13, "ts": "2026-01-01T12:00:00Z", "duration_minutes": 60, "temperature_c": 180}
+```
+
+| Function | `value` | Sent to Miele |
+| --- | --- | --- |
+| `lock` | bool | nothing: while true, the bridge ignores every other command for the appliance |
+| `power` | bool | `powerOn` / `powerOff` |
+| `light` | bool | `light` 1 / 2 |
+| `start`, `stop`, `pause` | `true` | `processAction` 1 / 2 / 3 |
+| `start_time` | minutes | `startTime` as `[hours, minutes]` |
+| `program` | number as in `program` of `state` | `PUT /programs`: selects the programme and starts it |
+
+`duration_minutes` and `temperature_c` are optional and only read by `program`.
+
+A command is sent once or not at all:
+
+- **`ts` is required** on everything but `lock`: the time the button was pressed. A command
+  older than `COMMAND_MAX_AGE_SECONDS` is dropped, so nothing starts late after an outage.
+- **No retry.** After a timeout the appliance may already be running.
+- **Checked before sending:** the lock, `remote_control`, and for everything but `program`
+  whether the last `actions` event offers it. The rest is Miele's to judge, such as
+  MobileStart or the parameters a programme needs; a refusal comes back as HTTP 400.
+- **The lock survives a restart**, in a file next to the refresh token. The appliance itself
+  is not locked and can still be operated by hand.
+
+Every command ends in one log line and in `miele_commands_total` with its `outcome`: `ok`,
+`locked`, `remote_off`, `not_offered`, `expired`, `rejected` (Miele said no), `error`
+(timeout, rate limit, server error), `invalid` or `unknown_device`. `ok` means Miele accepted
+the command; what the appliance did with it arrives in `state`.
+
 ## KNX descriptor
 
 `knx.yaml` at the package root declares which fields of `state`, `eco` and `filling_levels`
@@ -98,6 +135,8 @@ appliances:
 | `MIELE_REFRESH_TOKEN_FILE` | `.../credentials/refresh-token` | initial refresh token |
 | `MIELE_TOKEN_STATE_FILE` | `/var/lib/miele-nats-bridge/refresh-token` | rotated token (PVC) |
 | `TEMPERATURE_MIN_DELTA_C` | `0.5` | temperature drift worth a publish; `0` disables |
+| `MIELE_LOCK_STATE_FILE` | `/var/lib/miele-nats-bridge/locks.json` | locked appliances (PVC) |
+| `COMMAND_MAX_AGE_SECONDS` | `30` | older commands are dropped |
 | `CONSENT_RECHECK_SECONDS` | `60` | while consent has lapsed, how often to reread the Secret |
 | `FILLING_LEVELS_POLL_SECONDS` | `3600` | how often to query the filling levels |
 | `NATS_SERVERS` | `nats://localhost:4222` | NATS endpoints |
@@ -151,7 +190,8 @@ though — use another browser, or pass `--manual` and paste the redirected URL 
 
 `miele_connected`, `miele_consent_required`, `miele_token_expiry_timestamp_seconds`,
 `miele_events_total`, `miele_api_errors_total`, `miele_resyncs_total`,
-`miele_messages_published_total`, `miele_publish_errors_total`, `nats_connected`.
+`miele_messages_published_total`, `miele_publish_errors_total`, `miele_commands_total`,
+`nats_connected`.
 
 Liveness deliberately excludes cloud reachability: a Miele outage sets `miele_connected 0`
 and a lapsed consent `miele_consent_required 1`, instead of restart-looping the pod.

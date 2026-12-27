@@ -73,6 +73,13 @@ class Metrics:
             ["device", "reason"],
             registry=self.registry,
         )
+        self.commands = Counter(
+            "miele_commands_total",
+            "Commands by outcome (ok | locked | remote_off | not_offered | expired | "
+            "rejected | error | invalid | unknown_device)",
+            ["device", "function", "outcome"],
+            registry=self.registry,
+        )
         self.last_event_ts = Gauge(
             "miele_last_event_received_timestamp",
             "Unix timestamp of the last SSE frame received, keep-alive included: "
